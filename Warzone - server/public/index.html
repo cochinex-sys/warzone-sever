@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warzone 3D Online</title>
+<style>
+:root{color-scheme:dark;--acc:#e8b931}
+html,body{height:100%;margin:0;background:#12160f;color:#e8ecdc;font-family:system-ui,Arial,sans-serif;overflow:hidden}
+canvas{display:block;width:100%;height:100%;cursor:crosshair}#hd{position:fixed;inset:0;pointer-events:none}
+.ov{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(10,12,8,.88);overflow:auto;padding:12px}
+.card{background:#1d2418;border:2px solid #3a4630;border-radius:10px;padding:18px;max-width:560px;width:100%}
+h1{margin:0 0 4px;color:var(--acc);letter-spacing:2px;font-size:26px}h2{margin:10px 0 6px;font-size:16px;color:var(--acc)}
+p.s{margin:0 0 10px;color:#9aa68a;font-size:13px}label{display:block;font-size:12px;color:#9aa68a;margin:8px 0 2px}
+input{width:100%;box-sizing:border-box;padding:8px;background:#0f130c;color:#e8ecdc;border:1px solid #3a4630;border-radius:6px;font-size:15px}
+button{background:#2b3622;color:#e8ecdc;border:1px solid #4a5a3c;border-radius:6px;padding:8px 14px;font-size:14px;cursor:pointer;margin:4px 4px 0 0}
+button.on,button.go{background:var(--acc);color:#1a1a0a;font-weight:700}
+.row{display:flex;gap:8px}.row>div{flex:1}table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}th,td{text-align:left;padding:4px 6px;border-bottom:1px solid #2f3a27}
+.bdg{background:var(--acc);color:#1a1a0a;border-radius:4px;padding:1px 6px;font-weight:700;font-size:11px}.hide{display:none}
+</style></head><body>
+<canvas id="c"></canvas><canvas id="hd"></canvas>
+<div class="ov" id="menu"><div class="card"><h1>WARZONE 3D ONLINE</h1><p class="s">Same room code = same match. Share the code with friends.</p>
+<label>Your name</label><input id="pn" value="Player" maxlength="14">
+<label>Room code (letters/numbers)</label><input id="rm" value="ALPHA" maxlength="6">
+<h2>Join team</h2><div id="tm"><button data-t="0" class="on">Team 1</button><button data-t="1">Team 2</button></div>
+<button class="go" id="join">JOIN / CREATE ROOM</button>
+<h2>All-time leaderboard</h2><div id="lbt"></div></div></div>
+<div class="ov hide" id="lob"><div class="card"><h1>ROOM <span id="code"></span></h1><p class="s" id="who"></p>
+<div id="hostcfg"><div class="row"><div><label>Team 1 name</label><input id="n1" maxlength="16"></div><div><label>Team 2 name</label><input id="n2" maxlength="16"></div></div>
+<h2>Mode</h2><div id="modes"><button data-m="1">1 v 1</button><button data-m="2">2 v 2</button><button data-m="4">4 v 4</button></div>
+<button class="go" id="start">START MATCH</button></div><p class="s" id="wait">Waiting for the host to start. Empty slots are filled by bots.</p>
+<h2>Switch team</h2><button id="sw">Swap my team</button></div></div>
+<div class="ov hide" id="end"><div class="card"><h1 id="et"></h1><div id="es"></div><div id="eb"></div><button class="go" id="back">Back to lobby</button></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=i=>document.getElementById(i),cv=$('c'),hd=$('hd'),g=hd.getContext('2d'),el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+const WW=1800,WH=1100,R=16,EM=['😎','👋','😂','🔥'];
+const TIERS=[[100,'KILLMASTER','Crimson Reaper of the Warzone'],[50,'Warhound','Iron Wolf'],[25,'Marksman','Steady Hawk'],[0,'Recruit','Fresh Boots']],tier=k=>TIERS.find(t=>k>=t[0]);
+const ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host),snd=o=>ws.readyState==1&&ws.send(JSON.stringify(o));
+let me=-1,meta=[],S=null,names=['',''],team=0,yaw=0,keys={},md=false,mx=innerWidth/2,feed=[],msg='',msgT=0,mode=2,inGame=false,isHost=false,M=[],W,H,rd,cam3;
+document.querySelectorAll('#tm button').forEach(b=>b.onclick=()=>{team=+b.dataset.t;document.querySelectorAll('#tm button').forEach(x=>x.classList.toggle('on',x==b))});
+$('join').onclick=()=>snd({t:'join',room:$('rm').value,name:$('pn').value.trim()||'Player',team});
+$('sw').onclick=()=>{team^=1;snd({t:'team',team})};
+const cfg=()=>snd({t:'cfg',mode,names:[$('n1').value,$('n2').value]});
+document.querySelectorAll('#modes button').forEach(b=>b.onclick=()=>{mode=+b.dataset.m;cfg()});$('n1').onchange=$('n2').onchange=cfg;
+$('start').onclick=()=>snd({t:'start'});$('back').onclick=()=>{$('end').classList.add('hide');snd({t:'again'});inGame=false};
+function lb(k){fetch('/lb').then(r=>r.json()).then(c=>{const t=$('lbt');t.innerHTML='';const tb=el('table'),h=el('tr');['#','Player','Kills','Assists','Damage','Rank'].forEach(x=>h.append(el('th',x)));tb.append(h);
+Object.entries(c).sort((a,b)=>b[1].k-a[1].k).slice(0,10).forEach(([n,s],i)=>{const r=el('tr');[i+1,n,s.k,s.a,s.d].forEach(x=>r.append(el('td',x)));const d=el('td');d.append(el('span',tier(s.k)[1],s.k>=100?'bdg':''));r.append(d);tb.append(r)});t.append(tb)}).catch(()=>{})}lb();
+ws.onmessage=e=>{const m=JSON.parse(e.data);
+if(m.t=='err')alert(m.m);
+else if(m.t=='lobby'){inGame=false;S=null;$('menu').classList.add('hide');$('end').classList.add('hide');$('lob').classList.remove('hide');isHost=m.host;mode=m.mode;$('code').textContent=m.code;
+$('who').textContent=m.players.map(p=>p.name+' ('+m.names[p.team]+')').join(' · ');$('hostcfg').classList.toggle('hide',!isHost);$('wait').classList.toggle('hide',isHost);
+if(document.activeElement.id!='n1')$('n1').value=m.names[0];if(document.activeElement.id!='n2')$('n2').value=m.names[1];
+document.querySelectorAll('#modes button').forEach(b=>b.classList.toggle('on',+b.dataset.m==mode))}
+else if(m.t=='init'){me=m.you;meta=m.units;names=m.names;yaw=0;mk3();inGame=true;$('lob').classList.add('hide')}
+else if(m.t=='s'){S=m;m.f.forEach(f=>feed.push({t:performance.now(),s:f}));if(m.msg){msg=m.msg;msgT=performance.now()+2200}}
+else if(m.t=='end'){inGame=false;$('end').classList.remove('hide');const w=m.wins[0]>m.wins[1]?0:m.wins[1]>m.wins[0]?1:-1;$('et').textContent=w<0?'DRAW':m.names[w]+' WINS '+m.wins[0]+'–'+m.wins[1];
+const t=$('es');t.innerHTML='';const tb=el('table'),h=el('tr');['Player','Team','K','A','Dmg'].forEach(x=>h.append(el('th',x)));tb.append(h);m.board.forEach(u=>{const r=el('tr');[u.name,m.names[u.team],u.k,u.a,u.d].forEach(x=>r.append(el('td',x)));tb.append(r)});t.append(tb);
+const b=$('eb');b.innerHTML='';if(m.career){const tr=tier(m.career.k);b.append(el('p','Career: '+m.career.k+' kills · '+tr[1]+' "'+tr[2]+'"','s'))}if(m.newBadge)b.append(el('h2','🏅 NEW BADGE: KILLMASTER — "Crimson Reaper of the Warzone"'));lb()}};
+onkeydown=e=>{const k=e.key.toLowerCase();keys[k]=1;if(!inGame||me<0||document.activeElement.tagName=='INPUT')return;if(k=='q')snd({t:'wp'});if(k=='g')snd({t:'nade'});if('1234'.includes(k)&&k.length==1)snd({t:'em',i:+k-1})};
+onkeyup=e=>keys[e.key.toLowerCase()]=0;
+cv.onmousemove=e=>{mx=e.clientX;if(document.pointerLockElement)yaw+=e.movementX*.003};cv.onmousedown=()=>{md=true;try{if(!document.pointerLockElement)cv.requestPointerLock()}catch(e){}};onmouseup=()=>md=false;
+setInterval(()=>{if(inGame&&me>=0&&S&&S.st=='play')snd({t:'in',fw:(keys.w?1:0)-(keys.s?1:0),rt:(keys.d?1:0)-(keys.a?1:0),yaw,sh:md?1:0})},50);
+// ---- 3D ----
+const scn=new THREE.Scene(),ug=new THREE.Group(),PB=[],PN=[],PX=[];scn.background=new THREE.Color(0x9ec9e8);scn.fog=new THREE.Fog(0x9ec9e8,900,2600);scn.add(ug);
+cam3=new THREE.PerspectiveCamera(70,1,1,4000);rd=new THREE.WebGLRenderer({canvas:cv,antialias:true});rd.setPixelRatio(Math.min(devicePixelRatio,2));
+const rs=()=>{W=innerWidth;H=innerHeight;hd.width=W;hd.height=H;rd.setSize(W,H);cam3.aspect=W/H;cam3.updateProjectionMatrix()};rs();onresize=rs;
+scn.add(new THREE.HemisphereLight(0xffffff,0x445533,.95));const sun=new THREE.DirectionalLight(0xffffff,.6);sun.position.set(500,900,300);scn.add(sun);
+const walls=[];[[300,200,160,30],[300,870,160,30],[500,450,30,200],[620,280,120,120],[620,700,120,120],[760,60,40,200],[760,840,40,200],[420,540,50,30]].forEach(r=>walls.push(r,[WW-r[0]-r[2],r[1],r[2],r[3]]));walls.push([860,470,80,160]);
+const pl=(w,h,c,x,z,y)=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshLambertMaterial({color:c}));m.rotation.x=-Math.PI/2;m.position.set(x,y,z);scn.add(m)};
+pl(WW,WH,0x5a6b45,WW/2,WH/2,0);pl(180,WH,0x3b6fb0,90,WH/2,.5);pl(180,WH,0xb04a40,WW-90,WH/2,.5);
+const bx=(w,h,ht,c,x,z)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,ht,h),new THREE.MeshLambertMaterial({color:c}));m.position.set(x,ht/2,z);scn.add(m)};
+walls.forEach(w=>bx(w[2],w[3],70,0x7a7968,w[0]+w[2]/2,w[1]+w[3]/2));bx(WW,10,40,0x444,WW/2,-5);bx(WW,10,40,0x444,WW/2,WH+5);bx(10,WH,40,0x444,-5,WH/2);bx(10,WH,40,0x444,WW+5,WH/2);
+const GS=new THREE.SphereGeometry(3,6,6),GN=new THREE.SphereGeometry(6,8,8),GX=new THREE.SphereGeometry(1,12,12),MB=new THREE.MeshBasicMaterial({color:0xffe27a}),MN=new THREE.MeshLambertMaterial({color:0x222222}),MX=new THREE.MeshBasicMaterial({color:0xff9a28,transparent:true,opacity:.55});
+function mk3(){while(ug.children.length)ug.remove(ug.children[0]);M=meta.map(u=>{const m=new THREE.Group(),b=new THREE.Mesh(new THREE.CylinderGeometry(R,R,36,12),new THREE.MeshLambertMaterial({color:u.team?0xd9473b:0x2f7fd8}));b.position.y=18;const hh=new THREE.Mesh(new THREE.SphereGeometry(9,10,10),new THREE.MeshLambertMaterial({color:0xf1c9a0}));hh.position.y=44;const gn=new THREE.Mesh(new THREE.BoxGeometry(26,5,5),MN);gn.position.set(R+8,30,0);m.add(b,hh,gn);m.position.set(-999,0,0);ug.add(m);return m})}
+function sync(pool,list,geo,mat,fn){list.forEach((o,i)=>{let m=pool[i];if(!m){m=pool[i]=new THREE.Mesh(geo,mat);scn.add(m)}m.visible=true;fn(m,o)});for(let i=list.length;i<pool.length;i++)pool[i].visible=false}
+const v3=new THREE.Vector3();
+function draw(now){g.clearRect(0,0,W,H);
+if(!inGame||!S){cam3.position.set(900,500,1700);cam3.lookAt(900,0,500);rd.render(scn,cam3);return}
+const fw=me>=0?me:0,dx=Math.cos(yaw),dz=Math.sin(yaw);
+if(!document.pointerLockElement){const o=(mx-W/2)/(W/2);if(Math.abs(o)>.3)yaw+=o*.033;yaw+=((keys.arrowright?1:0)-(keys.arrowleft?1:0))*.04}
+S.u.forEach((u,i)=>{const m=M[i];if(!m)return;if(m.position.x<-900)m.position.set(u[0],0,u[1]);m.position.x+=(u[0]-m.position.x)*.4;m.position.z+=(u[1]-m.position.z)*.4;m.rotation.y=-(i==me?yaw:u[2]);m.scale.y=u[4]?.15:1});
+const P=M[fw];cam3.position.set(P.position.x-dx*110,75,P.position.z-dz*110);cam3.lookAt(P.position.x+dx*200,35,P.position.z+dz*200);
+sync(PB,S.b,GS,MB,(m,b)=>m.position.set(b[0],38,b[1]));sync(PN,S.n,GN,MN,(m,n)=>m.position.set(n[0],8,n[1]));
+sync(PX,S.x,GX,MX,(m,x)=>{m.position.set(x[0],20,x[1]);m.scale.setScalar(Math.max(.01,120*x[2]/.5))});
+rd.render(scn,cam3);
+S.u.forEach((u,i)=>{if(u[4]||!M[i])return;v3.set(M[i].position.x,62,M[i].position.z).project(cam3);if(v3.z>1)return;const sx=(v3.x+1)/2*W,sy=(1-v3.y)/2*H;g.textAlign='center';g.fillStyle='#000';g.fillRect(sx-18,sy,36,5);g.fillStyle=u[3]>40?'#5be36b':'#ff5a4d';g.fillRect(sx-18,sy,36*Math.max(0,u[3])/100,5);g.fillStyle=meta[i].team?'#ff8d84':'#8cc4ff';g.font='12px system-ui';g.fillText(meta[i].name,sx,sy-4);if(u[7]>=0){g.font='30px system-ui';g.fillText(EM[u[7]],sx,sy-20)}});
+g.strokeStyle='#fff';g.lineWidth=2;g.beginPath();g.moveTo(W/2-10,H/2);g.lineTo(W/2+10,H/2);g.moveTo(W/2,H/2-10);g.lineTo(W/2,H/2+10);g.stroke();
+g.textAlign='center';g.font='bold 18px system-ui';g.fillStyle='rgba(0,0,0,.55)';g.fillRect(W/2-190,8,380,34);g.fillStyle='#3b9cff';g.fillText(names[0]+' '+S.wins[0],W/2-120,31);g.fillStyle='#fff';g.fillText(S.tm+'s · R'+S.round,W/2,31);g.fillStyle='#ff5a4d';g.fillText(S.wins[1]+' '+names[1],W/2+120,31);
+g.textAlign='left';g.font='14px system-ui';g.fillStyle='#fff';feed=feed.filter(f=>now-f.t<5000);feed.forEach((f,i)=>g.fillText(f.s,12,24+i*18));
+const me_=S.u[fw];g.fillStyle='rgba(0,0,0,.55)';g.fillRect(12,H-70,270,58);g.fillStyle='#fff';g.fillText((me<0?'SPECTATING  ':'')+'HP '+Math.max(0,me_[3])+'   Gun: '+me_[6].toUpperCase(),22,H-48);g.fillText('Grenades',22,H-24);
+for(let i=0;i<3;i++){g.fillStyle='#333';g.fillRect(100+i*50,H-36,44,12);g.fillStyle='#e8b931';g.fillRect(100+i*50,H-36,44*Math.max(0,Math.min(1,me_[5]-i)),12)}
+g.fillStyle='#fff';g.fillText('K '+me_[8]+'  A '+me_[9]+'  Dmg '+me_[10],W-170,H-20);
+if(now<msgT){g.textAlign='center';g.font='bold 40px system-ui';g.fillStyle='#e8b931';g.fillText(msg,W/2,H/2-80)}}
+(function loop(t){draw(t);requestAnimationFrame(loop)})(0);
+</script></body></html>
